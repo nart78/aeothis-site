@@ -687,6 +687,7 @@
     .back-btn.visible { display: flex; }
     .back-btn:hover { color: var(--accent); }
   </style>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 </head>
 <body>
 
@@ -745,6 +746,7 @@
     <!-- Input (hidden until after welcome) -->
     <div class="input-area hidden" id="inputArea">
       <div class="quick-replies" id="quickReplies"></div>
+      <div id="aeo-turnstile" style="display:flex;justify-content:center;"></div>
       <form class="input-row" id="inputForm" autocomplete="off">
         <button type="button" class="back-btn" id="backBtn" title="Go back">Go back</button>
         <input class="input-field" id="inputField" type="text" placeholder="Type your answer..." disabled>
@@ -1675,14 +1677,14 @@
       console.error('Formspree error:', e);
     });
 
-    // Submit to webhook for automated AI audit
-    fetch('https://agents.johnnytran.ca/api/aeothis/submit', {
-      method: 'POST',
-      body: JSON.stringify(clientData),
-      headers: {
-        'Content-Type': 'application/json',
-        'X-AEO-Token': '2Rlr-JcYB5kLECWysAWyEy7Rnpeid3z9CE8jnmE6S5M'
-      }
+    // Submit to webhook for automated AI audit (Turnstile-verified server-side)
+    getTurnstileToken('submit').then(function(token) {
+      var payload = Object.assign({}, clientData, { turnstile_token: token });
+      return fetch('https://agents.johnnytran.ca/api/aeothis/submit', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+        headers: { 'Content-Type': 'application/json' }
+      });
     }).then(function(r) {
       console.log('Webhook status:', r.status);
       return r.json();
@@ -1690,6 +1692,27 @@
       console.log('Webhook response:', d);
     }).catch(function(e) {
       console.error('Webhook error:', e);
+    });
+  }
+
+  // Cloudflare Turnstile. The challenge runs only at submit time (tokens expire after 5 minutes).
+  // The server verifies the token with Cloudflare before doing any work.
+  var AEO_TURNSTILE_SITE_KEY = '0x4AAAAAAGk7TA_CIo9ijvtW';
+  var aeoTurnstileWidget = null;
+  function getTurnstileToken(action) {
+    return new Promise(function(resolve, reject) {
+      if (!window.turnstile) { reject(new Error('Turnstile not loaded')); return; }
+      if (aeoTurnstileWidget !== null) { window.turnstile.remove(aeoTurnstileWidget); }
+      aeoTurnstileWidget = window.turnstile.render('#aeo-turnstile', {
+        sitekey: AEO_TURNSTILE_SITE_KEY,
+        action: action,
+        appearance: 'interaction-only',
+        execution: 'execute',
+        callback: function(token) { resolve(token); },
+        'error-callback': function(code) { reject(new Error('Turnstile error ' + code)); },
+        'timeout-callback': function() { reject(new Error('Turnstile timeout')); }
+      });
+      window.turnstile.execute(aeoTurnstileWidget);
     });
   }
 

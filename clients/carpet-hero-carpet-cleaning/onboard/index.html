@@ -47,6 +47,7 @@
     .onboard-hint { color: #f87171; font-size: 0.88rem; margin-top: 10px; margin-bottom: 0; }
     .onboard-footer { text-align: center; padding: 48px 0; font-size: 0.88rem; color: var(--text-light, #94a3b8); opacity: 0.6; }
   </style>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
 </head>
 <body>
 
@@ -129,6 +130,7 @@
           <button type="submit" class="btn" id="submit-btn" disabled>I'm Ready, Let's Go</button>
         </div>
 
+        <div id="aeo-turnstile" style="margin-top:12px;"></div>
       </form>
 
       <div class="onboard-confirm" id="onboard-confirm">
@@ -168,6 +170,27 @@
     emailInput.addEventListener('input', checkForm);
     checkbox.addEventListener('change', checkForm);
 
+    // Cloudflare Turnstile. The challenge runs only at submit time (tokens expire after 5 minutes).
+    // The server verifies the token with Cloudflare before doing any work.
+    var AEO_TURNSTILE_SITE_KEY = '0x4AAAAAAGk7TA_CIo9ijvtW';
+    var aeoTurnstileWidget = null;
+    function getTurnstileToken(action) {
+      return new Promise(function(resolve, reject) {
+        if (!window.turnstile) { reject(new Error('Turnstile not loaded')); return; }
+        if (aeoTurnstileWidget !== null) { window.turnstile.remove(aeoTurnstileWidget); }
+        aeoTurnstileWidget = window.turnstile.render('#aeo-turnstile', {
+          sitekey: AEO_TURNSTILE_SITE_KEY,
+          action: action,
+          appearance: 'interaction-only',
+          execution: 'execute',
+          callback: function(token) { resolve(token); },
+          'error-callback': function(code) { reject(new Error('Turnstile error ' + code)); },
+          'timeout-callback': function() { reject(new Error('Turnstile timeout')); }
+        });
+        window.turnstile.execute(aeoTurnstileWidget);
+      });
+    }
+
     var form = document.getElementById('onboard-form');
     form.addEventListener('submit', function(e) {
       e.preventDefault();
@@ -186,10 +209,13 @@
       };
 
       // Submit to webhook (primary)
-      var webhookOk = fetch('https://agents.johnnytran.ca/api/aeothis/onboard', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-AEO-Token': '2Rlr-JcYB5kLECWysAWyEy7Rnpeid3z9CE8jnmE6S5M' },
-        body: JSON.stringify(data)
+      var webhookOk = getTurnstileToken('onboard').then(function(token) {
+        data.turnstile_token = token;
+        return fetch('https://agents.johnnytran.ca/api/aeothis/onboard', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(data)
+        });
       }).then(function(r) { return r.ok; }).catch(function() { return false; });
 
       // Submit to Formspree (backup, include required fields)
